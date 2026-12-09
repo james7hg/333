@@ -85,13 +85,11 @@ def _parse_period(s: str):
 
 
 def _rig_from_name(name: str) -> str:
-    """Sony / GoPro / Не указана — по названию модели."""
+    """Sony / GoPro — по названию модели. Если не нашли Sony — считаем GoPro."""
     s = str(name).lower()
-    if "gopro" in s:
-        return "GoPro"
     if "sony" in s or "nfs" in s or "rig_car" in s:
         return "Sony"
-    return "Не указана"
+    return "GoPro"
 
 
 def read_cluster_docx(path) -> ClusterReport:
@@ -199,12 +197,7 @@ def read_cluster_docx_general(path) -> ClusterReport:
 
 
 def filter_cluster_by_period(report: ClusterReport, d1, d2) -> ClusterReport:
-    """
-    Пересчитывает блоки под период [d1, d2].
-    - Общий отчёт (rig=ALL): фильтрует модели по дате окончания и РАЗБИВАЕТ их
-      по камерам (Sony / GoPro), как в ТЗ.
-    - Структура ТЗ (по ригам): оставляет блоки, чей период пересекается.
-    """
+    """Пересчитывает блоки под период [d1, d2]."""
     new = ClusterReport()
     for b in report.blocks:
         if b.rig.upper() == "ALL" and b.models:
@@ -215,12 +208,10 @@ def filter_cluster_by_period(report: ClusterReport, d1, d2) -> ClusterReport:
                     filtered.append(m)
             if not filtered:
                 continue
-            # разбиваем по камерам (Sony / GoPro)
             by_rig: dict[str, list[dict]] = {"Sony": [], "GoPro": []}
             for m in filtered:
                 rig = _rig_from_name(m["name"])
-                if rig in by_rig:
-                    by_rig[rig].append(m)
+                by_rig[rig].append(m)
             for rig in ("Sony", "GoPro"):
                 models = by_rig[rig]
                 if not models:
