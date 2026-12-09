@@ -1,0 +1,24 @@
+# Виртуальное окружение
+.venv/
+venv/
+
+# Секреты
+.env
+
+# База и загруженные файлы
+storage/*.db
+storage/uploads/
+storage/reports/
+
+# Кеш Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Временные файлы Office
+~$*
+*.tmp
+
+# Прочее
+.DS_Store
+Thumbs.db

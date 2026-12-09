@@ -1,0 +1,9 @@
+pandas>=3.0.6
+openpyxl>=3.1.5
+python-docx>=1.2.0
+power-pptx>=1.0.0
+aiogram>=3.13.1
+python-dotenv>=1.0.1
+pytest>=8.3.3
+PyYAML>=6.0.2
+matplotlib>=3.8.0
