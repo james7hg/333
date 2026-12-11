@@ -26,3 +26,9 @@ __pycache__/
 # Прочее
 .DS_Store
 Thumbs.db
+# Контекст для ИИ-ассистента - в репозиторий не попадает
+AI_CONTEXT.md
+*.ai-context.md
+.claude/
+.cursor/
+.dsh/
