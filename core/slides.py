@@ -153,9 +153,32 @@ def _make_pie_chart(done_percent: float) -> Path:
     return output
 
 
+# Сотрудники, которых в графике ставим первыми (до общей сортировки по часам).
+# Порядок в списке = порядок столбцов слева направо.
+PRIORITY_EMPLOYEES: tuple[str, ...] = ("шустрова", "зименко")
+
+
 def _select_overtime(rows: list[tuple[str, float]]) -> list[tuple[str, float]]:
-    """Все сотрудники за период, по убыванию отработанных часов — без лимитов."""
-    return sorted(rows, key=lambda item: item.hours, reverse=True)
+    """Все сотрудники за период: сначала Шустрова и Зименко, затем по часам.
+
+    Приоритетные сотрудники идут в порядке ``PRIORITY_EMPLOYEES``, остальные —
+    по убыванию отработанных часов. Лимитов и обрезки нет.
+    """
+    priority = {
+        surname: index
+        for index, surname in enumerate(PRIORITY_EMPLOYEES)
+    }
+
+    def sort_key(item):
+        surname = str(item.employee).split()[0].strip().lower()
+        is_priority = surname in priority
+        # (0, номер приоритета) — раньше всех; (1, -часы) — остальные по убыванию
+        return (
+            0 if is_priority else 1,
+            priority.get(surname, 0) if is_priority else -item.hours,
+        )
+
+    return sorted(rows, key=sort_key)
 
 
 # Оформление столбцов и осей графика переработок.

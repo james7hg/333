@@ -35,6 +35,25 @@ def _assert_inside(slide) -> None:
         assert top + height <= SLIDE_H + 0.01, (top + height, shape.shape_type)
 
 
+def test_priority_employees_go_first():
+    """Шустрова и Зименко всегда первые, независимо от числа часов."""
+    rows = [
+        OvertimeRow("Гимранов Ирик", hours=218.0),
+        OvertimeRow("Шульгин Иван", hours=209.0),
+        OvertimeRow("Зименко Никита", hours=206.0),
+        OvertimeRow("Шустрова Татьяна", hours=194.0),
+        OvertimeRow("Арбузов Алексей", hours=89.0),
+    ]
+    ordered = _select_overtime(rows)
+    assert [row.employee for row in ordered[:2]] == ["Шустрова Татьяна", "Зименко Никита"]
+    # остальные — по убыванию часов
+    assert [row.employee for row in ordered[2:]] == [
+        "Гимранов Ирик",
+        "Шульгин Иван",
+        "Арбузов Алексей",
+    ]
+
+
 def test_presentation_with_images_and_chart(tmp_path):
     map_image = tmp_path / "map.png"
     stand_image = tmp_path / "stand.png"
