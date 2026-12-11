@@ -220,6 +220,8 @@ def _make_overtime_chart(
     figure, axes = plt.subplots(figsize=size, dpi=200)
 
     # Квадратная диаграмма: три сегмента друг на друге в одном столбце.
+    # Всё, что ниже нормы (участок столбца ниже 1), красим синим: там человек
+    # не дотянул до нормы, и делить его на будни/переработку/праздники смысла нет.
     factor = 1.0 / base if base else 0.0
     for index, row in enumerate(rows):
         bottom = 0.0
@@ -231,19 +233,55 @@ def _make_overtime_chart(
             if hours <= 0:
                 continue
             height = hours * factor
-            axes.bar(
-                index,
-                height,
-                width=0.62,
-                bottom=bottom,
-                facecolor=color,
-                # без контура: белая обводка на тонких сегментах читалась
-                # как отдельная белая полоса поверх цвета
-                edgecolor=color,
-                linewidth=0,
-                zorder=3,
-            )
-            bottom += height
+            segment_bottom = bottom
+            segment_top = bottom + height
+            if segment_top <= norm_line:
+                # сегмент целиком ниже нормы — равномерный синий
+                axes.bar(
+                    index,
+                    height,
+                    width=0.62,
+                    bottom=segment_bottom,
+                    facecolor=COLOR_REGULAR,
+                    edgecolor=COLOR_REGULAR,
+                    linewidth=0,
+                    zorder=3,
+                )
+            elif segment_bottom < norm_line:
+                # сегмент пересекает норму: нижняя часть синяя, верхняя цветная
+                below = norm_line - segment_bottom
+                axes.bar(
+                    index,
+                    below,
+                    width=0.62,
+                    bottom=segment_bottom,
+                    facecolor=COLOR_REGULAR,
+                    edgecolor=COLOR_REGULAR,
+                    linewidth=0,
+                    zorder=3,
+                )
+                axes.bar(
+                    index,
+                    height - below,
+                    width=0.62,
+                    bottom=norm_line,
+                    facecolor=color,
+                    edgecolor=color,
+                    linewidth=0,
+                    zorder=3,
+                )
+            else:
+                axes.bar(
+                    index,
+                    height,
+                    width=0.62,
+                    bottom=segment_bottom,
+                    facecolor=color,
+                    edgecolor=color,
+                    linewidth=0,
+                    zorder=3,
+                )
+            bottom = segment_top
 
     axes.set_xlim(-0.75, len(names) - 0.25)
     axes.set_ylim(0, top_limit)
@@ -403,7 +441,8 @@ def _build_slide1(
     уместились в слайд: 12 человек — график 3,55", таблица по 0,165" на строку.
     """
     # Как в эталоне: общий заголовок + подстрока «Переработка сотрудников · период»
-    _add_title(slide, TITLE, f"Переработка сотрудников · {period_text}")
+    # Слайд 1: главный заголовок «Переработка сотрудников», ниже — период
+    _add_title(slide, "Переработка сотрудников", period_text)
     temp_files: list[Path] = []
 
     if not overtime_rows:
@@ -419,7 +458,7 @@ def _build_slide1(
         return temp_files
 
     selected = _select_overtime(overtime_rows)
-    chart_top = 0.74
+    chart_top = 1.14  # ниже заголовка (0,12–0,72) и подзаголовка с датой (0,68–1,08)
     row_height = _table_row_height(len(selected))
     # без строки «Итого»: шапка + сотрудники
     table_height = (len(selected) + 1) * row_height
