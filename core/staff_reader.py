@@ -143,7 +143,7 @@ def compute_overtime(
         for item in items:
             hours = max(0.0, item.hours)
             row.hours += hours
-            if is_rest_day(item.day):
+            if is_rest_day(item.day, item.employee):
                 # выходной или праздник — пойдёт по коэффициенту 2,0
                 row.hours_x2 += hours
             elif hours > WEEKDAY_NORM_HOURS:
@@ -185,7 +185,7 @@ def _legacy_overtime_totals(
         weekly_accrued: dict[tuple[int, int], float] = defaultdict(float)
         for item in items:
             hours = max(0.0, item.hours)
-            if is_rest_day(item.day):
+            if is_rest_day(item.day, item.employee):
                 accrued = hours * REST_DAY_MULTIPLIER
             elif hours > WEEKDAY_NORM_HOURS:
                 accrued = WEEKDAY_NORM_HOURS + (hours - WEEKDAY_NORM_HOURS) * OVERTIME_MULTIPLIER

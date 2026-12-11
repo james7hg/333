@@ -46,10 +46,40 @@ HOLIDAYS: dict[int, set[tuple[int, int]]] = {
 
 CALENDAR_YEARS = frozenset(HOLIDAYS)
 
+# Индивидуальные выходные: у части сотрудников график сменный, и выходные
+# приходятся не на субботу-воскресенье. Ключ — фамилия в нижнем регистре,
+# значение — номера дней недели, которые у человека считаются выходными
+# (0 — понедельник, 6 — воскресенье; как в ``datetime.date.weekday()``).
+PERSONAL_REST_DAYS: dict[str, frozenset[int]] = {
+    # графика «Вс–Чт»: работает с воскресенья по четверг, выходные — пт, сб
+    "русанин": frozenset({4, 5}),
+    # график «Вт–Сб»: выходные — вс, пн
+    "изюмова": frozenset({6, 0}),
+    # график «Пт–Вт»: выходные — ср, чт
+    "гимранов": frozenset({2, 3}),
+}
 
-def is_rest_day(day: date) -> bool:
-    """Суббота, воскресенье или нерабочий праздничный/перенесённый день."""
-    return day.weekday() >= 5 or (day.month, day.day) in HOLIDAYS.get(day.year, set())
+
+def rest_weekdays(employee: str | None = None) -> frozenset[int]:
+    """Выходные дни недели сотрудника: суббота/воскресенье или личный график."""
+    if not employee:
+        return frozenset({5, 6})
+    surname = str(employee).split()[0].strip().lower()
+    return PERSONAL_REST_DAYS.get(surname, frozenset({5, 6}))
+
+
+def is_rest_day(day: date, employee: str | None = None) -> bool:
+    """Выходной для сотрудника: его личные дни недели или праздник.
+
+    Праздник из производственного календаря считается выходным для всех,
+    независимо от графика. Для человека с личным графиком (см.
+    ``PERSONAL_REST_DAYS``) вместо сб/вс берутся его дни недели.
+    """
+    if (day.month, day.day) in HOLIDAYS.get(day.year, set()):
+        return True
+    if employee is None:
+        return day.weekday() >= 5
+    return day.weekday() in rest_weekdays(employee)
 
 
 def uncovered_years(start: date, end: date) -> list[int]:

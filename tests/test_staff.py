@@ -17,6 +17,36 @@ def test_calendar():
     assert uncovered_years(datetime.date(2028, 1, 1), datetime.date(2028, 1, 5)) == [2028]
 
 
+def test_personal_rest_days():
+    """У трёх сотрудников сменный график: выходные не суббота-воскресенье."""
+    # будни 05–08.10 и выходные 09–10.10 берём без праздников,
+    # чтобы проверить именно личный график
+    assert is_rest_day(datetime.date(2026, 10, 9), "Русанин Игорь")  # пятница
+    assert is_rest_day(datetime.date(2026, 10, 10), "Русанин Игорь")  # суббота
+    assert not is_rest_day(datetime.date(2026, 10, 7), "Русанин Игорь")  # среда
+
+    # Изюмова: график вт–сб, выходные воскресенье и понедельник
+    assert is_rest_day(datetime.date(2026, 10, 5), "Изюмова Екатерина")  # понедельник
+    assert is_rest_day(datetime.date(2026, 10, 11), "Изюмова Екатерина")  # воскресенье
+    assert not is_rest_day(datetime.date(2026, 10, 6), "Изюмова Екатерина")  # вторник
+
+    # Гимранов: график пт–вт, выходные среда и четверг
+    assert is_rest_day(datetime.date(2026, 10, 7), "Гимранов Ирик")  # среда
+    assert is_rest_day(datetime.date(2026, 10, 8), "Гимранов Ирик")  # четверг
+    assert not is_rest_day(datetime.date(2026, 10, 9), "Гимранов Ирик")  # пятница
+
+    # остальные — стандартная неделя
+    assert is_rest_day(datetime.date(2026, 10, 10), "Шульгин Иван")  # суббота
+    assert not is_rest_day(datetime.date(2026, 10, 9), "Шульгин Иван")  # пятница
+
+
+def test_holiday_overrides_personal_schedule():
+    """Праздники и переносы действуют для всех, даже со сменным графиком."""
+    # 4 ноября 2026 — среда: у Русанина это рабочий день по графику, но праздник
+    assert is_rest_day(datetime.date(2026, 11, 4), "Русанин Игорь")
+    assert is_rest_day(datetime.date(2026, 11, 4), "Шульгин Иван")
+
+
 def test_full_week_without_overtime():
     days = [
         StaffDay("Иванов Иван", datetime.date(2026, 10, 5) + datetime.timedelta(days=offset), "10:00", "19:00", 9)
