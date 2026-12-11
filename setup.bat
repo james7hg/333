@@ -1,51 +1,54 @@
 @echo off
-chcp 65001 >nul
-title Установка и запуск GSP Report Bot
+title ╨г╤Б╤В╨░╨╜╨╛╨▓╨║╨░ ╨╕ ╨╖╨░╨┐╤Г╤Б╨║ GSP Report Bot
 
 cd /d "%~dp0"
 
 echo ===================================================
-echo   УСТАНОВКА ЗАВИСИМОСТЕЙ И ЗАПУСК БОТА
+echo   ╨г╨б╨в╨Р╨Э╨Ю╨Т╨Ъ╨Р ╨Ч╨Р╨Т╨Ш╨б╨Ш╨Ь╨Ю╨б╨в╨Х╨Щ ╨Ш ╨Ч╨Р╨Я╨г╨б╨Ъ ╨С╨Ю╨в╨Р
 echo ===================================================
 echo.
 
 python --version >nul 2>&1
-if %errorlevel% neq 0 (
-    echo [ОШИБКА] Python не найден в системе!
+if errorlevel 1 (
+    echo [╨Ю╨и╨Ш╨С╨Ъ╨Р] Python ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜ ╨▓ ╤Б╨╕╤Б╤В╨╡╨╝╨╡.
     pause
-    exit /b
+    exit /b 1
 )
 
 if not exist ".venv" (
-    echo [1/3] Создаем виртуальное окружение...
+    echo [1/3] ╨б╨╛╨╖╨┤╨░╤С╨╝ ╨▓╨╕╤А╤В╤Г╨░╨╗╤М╨╜╨╛╨╡ ╨╛╨║╤А╤Г╨╢╨╡╨╜╨╕╨╡...
     python -m venv .venv
+    if errorlevel 1 (
+        echo [╨Ю╨и╨Ш╨С╨Ъ╨Р] ╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╤Б╨╛╨╖╨┤╨░╤В╤М .venv.
+        pause
+        exit /b 1
+    )
 )
 
-echo [2/3] Установка зависимостей...
+echo [2/3] ╨г╤Б╤В╨░╨╜╨░╨▓╨╗╨╕╨▓╨░╨╡╨╝ ╨╖╨░╨▓╨╕╤Б╨╕╨╝╨╛╤Б╤В╨╕...
 call ".venv\Scripts\activate.bat"
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-
-if %errorlevel% neq 0 (
-    echo [ОШИБКА] Не удалось установить зависимости.
+if errorlevel 1 (
+    echo [╨Ю╨и╨Ш╨С╨Ъ╨Р] ╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╤Г╤Б╤В╨░╨╜╨╛╨▓╨╕╤В╤М ╨╖╨░╨▓╨╕╤Б╨╕╨╝╨╛╤Б╤В╨╕.
     pause
-    exit /b
+    exit /b 1
 )
 
 if not exist ".env" (
     echo.
-    echo [!] Файл .env не найден. Создаем из шаблона...
+    echo [!] ╨д╨░╨╣╨╗ .env ╨╜╨╡ ╨╜╨░╨╣╨┤╨╡╨╜. ╨б╨╛╨╖╨┤╨░╤С╨╝ ╨╕╨╖ ╤И╨░╨▒╨╗╨╛╨╜╨░...
     copy ".env.example" ".env" >nul
-    echo Открываем Блокнот. Впишите BOT_TOKEN и ALLOWED_USER_IDS, затем сохраните.
+    echo ╨Ю╤В╨║╤А╨╛╨╣╤В╨╡ .env ╨╕ ╨╖╨░╨┐╨╛╨╗╨╜╨╕╤В╨╡ BOT_TOKEN ╨╕ ALLOWED_USER_IDS.
     start notepad .env
     echo.
-    echo После заполнения нажмите любую клавишу, чтобы запустить бота...
+    echo ╨б╨╛╤Е╤А╨░╨╜╨╕╤В╨╡ ╤Д╨░╨╣╨╗ ╨╕ ╨╜╨░╨╢╨╝╨╕╤В╨╡ ╨╗╤О╨▒╤Г╤О ╨║╨╗╨░╨▓╨╕╤И╤Г, ╤З╤В╨╛╨▒╤Л ╨╖╨░╨┐╤Г╤Б╤В╨╕╤В╤М ╨▒╨╛╤В╨░...
     pause >nul
 )
 
-echo [3/3] Запуск бота...
-python -m bot.main
+echo [3/3] ╨Ч╨░╨┐╤Г╤Б╨║ ╨▒╨╛╤В╨░...
+".venv\Scripts\python.exe" -m bot.main
 
 echo.
-echo Бот остановлен.
+echo ╨С╨╛╤В ╨╛╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜.
 pause

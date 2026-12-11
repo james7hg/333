@@ -1,0 +1,4 @@
+# *.bat/*.cmd are executed by cmd.exe with the OEM codepage (866 on this machine).
+# Keep CRLF endings and note the source encoding: CP866 (no UTF-8/BOM, no need for chcp).
+*.bat text eol=crlf working-tree-encoding=cp866
+*.cmd text eol=crlf working-tree-encoding=cp866

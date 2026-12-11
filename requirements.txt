@@ -1,9 +1,12 @@
-pandas>=3.0.6
-openpyxl>=3.1.5
-python-docx>=1.2.0
-power-pptx>=1.0.0
-aiogram>=3.13.1
-python-dotenv>=1.0.1
-pytest>=8.3.3
-PyYAML>=6.0.2
-matplotlib>=3.8.0
+# Версии зафиксированы по рабочему окружению (Python 3.15, Windows).
+pandas==3.1.2
+openpyxl==3.1.5
+python-docx==1.2.0
+# power-pptx — форк python-pptx с API, совместимым с pptx; см. README.
+power-pptx==2.16.1
+aiogram==3.34.0
+python-dotenv==1.2.4
+pytest==9.2.0
+PyYAML==6.0.4
+matplotlib==3.11.2
+Pillow==13.0.0

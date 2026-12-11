@@ -1,21 +1,17 @@
 @echo off
-chcp 65001 >nul
 title GSP Report Bot
 
 cd /d "%~dp0"
 
-if exist ".venv\Scripts\activate.bat" (
-    call ".venv\Scripts\activate.bat"
-) else (
-    echo [Ž˜ˆŠ€] ‚¨àâã «ì­®¥ ®ªàã¦¥­¨¥ .venv ­¥ ­ ©¤¥­®.
-    echo ‡ ¯ãáâ¨â¥ setup.bat ¤«ï ¥£® á®§¤ ­¨ï.
+if not exist ".venv\Scripts\python.exe" (
+    echo [ÐžÐ¨Ð˜Ð‘ÐšÐ] Ð’Ð¸Ñ€Ñ‚ÑƒÐ°Ð»ÑŒÐ½Ð¾Ðµ Ð¾ÐºÑ€ÑƒÐ¶ÐµÐ½Ð¸Ðµ Ð½Ðµ Ð½Ð°Ð¹Ð´ÐµÐ½Ð¾. Ð—Ð°Ð¿ÑƒÑÑ‚Ð¸Ñ‚Ðµ setup.bat.
     pause
-    exit /b
+    exit /b 1
 )
 
-echo ‡ ¯ãáª ¡®â ...
-python -m bot.main
+echo Ð—Ð°Ð¿ÑƒÑÐº Ð±Ð¾Ñ‚Ð°...
+".venv\Scripts\python.exe" -m bot.main
 
 echo.
-echo ®â ®áâ ­®¢«¥­.  ¦¬¨â¥ «î¡ãî ª« ¢¨èã ¤«ï ¢ëå®¤ ...
+echo Ð‘Ð¾Ñ‚ Ð¾ÑÑ‚Ð°Ð½Ð¾Ð²Ð»ÐµÐ½. ÐÐ°Ð¶Ð¼Ð¸Ñ‚Ðµ Ð»ÑŽÐ±ÑƒÑŽ ÐºÐ»Ð°Ð²Ð¸ÑˆÑƒ Ð´Ð»Ñ Ð²Ñ‹Ñ…Ð¾Ð´Ð°...
 pause >nul

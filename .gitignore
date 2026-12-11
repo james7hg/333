@@ -5,15 +5,19 @@ venv/
 # Секреты
 .env
 
-# База и загруженные файлы
+# База, загруженные файлы, временные картинки, отчёты
 storage/*.db
+storage/*.json*
 storage/uploads/
 storage/reports/
+storage/tmp/
 
-# Кеш Python
+# Кеш Python и pytest
 __pycache__/
 *.pyc
 .pytest_cache/
+.pytest_tmp/
+.pytest_tmp
 
 # Временные файлы Office
 ~$*

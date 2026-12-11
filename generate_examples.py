@@ -1,49 +1,68 @@
-"""Генерирует три примера презентаций в examples/ из реального .docx."""
+"""Генерирует примеры презентаций в examples/ из файлов в storage/uploads.
+
+Запуск:  python generate_examples.py
+Если файлов нет — положите их в storage/uploads или запустите бота.
+"""
+from __future__ import annotations
+
+import sys
 from datetime import date
 from pathlib import Path
 
-from core.zones_reader import read_zones
+from core.cluster_reader import filter_cluster_by_period, read_cluster_docx, read_cluster_docx_general
 from core.metrics import build_slide1
-from core.cluster_reader import read_cluster_docx
+from core.paths import UPLOADS
 from core.slides import build_presentation
+from core.staff_reader import compute_overtime, parse_timesheet
+from core.zones_reader import read_zones
 
 
-def _load_cluster():
-    """Читает реальный Word-отчёт из samples/."""
-    path = "samples/cluster_report.docx"
-    if not Path(path).exists():
-        raise FileNotFoundError(
-            f"Не найден {path}. Сначала запустите `python make_docx.py`."
-        )
-    return read_cluster_docx(path)
+def _latest(pattern: str) -> Path | None:
+    files = sorted(UPLOADS.glob(pattern))
+    return files[-1] if files else None
 
 
-def main():
-    r = read_zones("samples/Садовое сдача по зонам.xlsx")
-    cluster = _load_cluster()
-    total_models = sum(1 for m in r.models if not m.excluded)
-    Path("examples").mkdir(exist_ok=True)
+def main() -> int:
+    zones_path = _latest("*зонам*.xlsx")
+    cluster_path = _latest("*Report_All_Datasets*.docx")
+    if zones_path is None or cluster_path is None:
+        print("В storage/uploads нет файлов зон и кластера — сначала загрузите их боту.")
+        return 1
+
+    zones = read_zones(zones_path)
+    cluster = read_cluster_docx(cluster_path)
+    if not cluster.blocks:
+        cluster = read_cluster_docx_general(cluster_path)
+
+    staff = _latest("*рабочее*время*.xlsx")
+    staff_days = parse_timesheet(staff) if staff else []
 
     periods = [
-        ("report_week_12-18_oct_2026.pptx", date(2026, 10, 12), date(2026, 10, 18)),
-        ("report_october_2026.pptx",         date(2026, 10, 1),  date(2026, 10, 31)),
-        ("report_03-23_oct_2026.pptx",       date(2026, 10, 3),  date(2026, 10, 23)),
+        (date(2026, 10, 3), date(2026, 10, 23)),
+        (date(2026, 10, 5), date(2026, 10, 8)),
+        (date(2026, 10, 12), date(2026, 10, 23)),
     ]
-    for fname, d1, d2 in periods:
-        out = Path("examples") / fname
-        slide1 = build_slide1(r, d1, d2)
+    examples = Path("examples")
+    examples.mkdir(exist_ok=True)
+
+    for start, end in periods:
+        filtered = filter_cluster_by_period(cluster, start, end)
+        if not filtered.blocks:
+            print(f"Пропуск {start}–{end}: нет моделей кластера за период.")
+            continue
+        overtime = compute_overtime(staff_days, start, end).rows if staff_days else None
+        output = examples / f"report_{start:%Y%m%d}_{end:%Y%m%d}.pptx"
         build_presentation(
-            output_path=out,
-            period_text=f"{d1:%d.%m.%Y}–{d2:%d.%m.%Y}",
-            slide1=slide1,
-            total_models=total_models,
-            cluster=cluster,
-            map_image=None,
-            stand_image=None,
+            output_path=output,
+            period_text=f"{start:%d.%m.%Y}–{end:%d.%m.%Y}",
+            slide1=build_slide1(zones, start, end),
+            cluster=filtered,
             note="достраиваются 3 последние модели из голубой зоны",
+            overtime_rows=overtime,
         )
-        print(f"OK: {out}")
+        print(f"OK: {output}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
