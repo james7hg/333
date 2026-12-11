@@ -23,35 +23,71 @@ def test_full_week_without_overtime():
         for offset in range(5)
     ]
     result = compute_overtime(days, datetime.date(2026, 10, 5), datetime.date(2026, 10, 11))
-    assert result.rows == [("Иванов Иван", 0.0)]
+    row = result.rows[0]
+    assert row.employee == "Иванов Иван"
+    assert row.hours == 45.0  # 9 ч × 5 дней, без коэффициентов
+    assert row.hours_x1_5 == 0.0
+    assert row.hours_x2 == 0.0
+    assert result.norm_hours == 45.0  # норма недели
+    assert row.shifts == 1.0  # ровно одна смена
 
 
-def test_weekend_multiplier():
+def test_weekend_hours_go_to_x2_and_carry_no_multiplier():
     days = [
         StaffDay("Иванов Иван", datetime.date(2026, 10, 10), "10:00", "15:00", 5),  # суббота
     ]
     result = compute_overtime(days, datetime.date(2026, 10, 10), datetime.date(2026, 10, 10))
-    # 5 ч * 2 (выходной) = 10 ч против нормы 45 * 1/7 = 6,43 ч
-    assert result.rows == [("Иванов Иван", 3.6)]
+    row = result.rows[0]
+    # в график идёт фактическое время, а не умноженное на 2
+    assert row.hours == 5.0
+    assert row.hours_x2 == 5.0
+    assert row.hours_x1_5 == 0.0
 
 
-def test_weekday_overtime():
+def test_weekday_overtime_split():
     days = [
         StaffDay("Иванов Иван", datetime.date(2026, 10, 5) + datetime.timedelta(days=offset), "10:00", "21:00", 11)
         for offset in range(5)
     ]
     result = compute_overtime(days, datetime.date(2026, 10, 5), datetime.date(2026, 10, 11))
-    assert result.rows == [("Иванов Иван", 15.0)]
+    row = result.rows[0]
+    assert row.hours == 55.0  # 11 ч × 5, без коэффициентов
+    assert row.hours_x1_5 == 10.0  # по 2 ч сверх 9 за пять дней
+    assert row.hours_x2 == 0.0
+    assert result.norm_hours == 45.0
 
 
-def test_partial_week_is_prorated():
+def test_two_shift_week():
+    """10 ч в будни: 50 ч за неделю — чуть больше одной смены нормы."""
     days = [
-        StaffDay("Иванов Иван", datetime.date(2026, 10, 5) + datetime.timedelta(days=offset), "10:00", "19:00", 9)
-        for offset in range(3)
+        StaffDay("Иванов Иван", datetime.date(2026, 10, 5) + datetime.timedelta(days=offset), "10:00", "20:00", 10)
+        for offset in range(5)
     ]
-    result = compute_overtime(days, datetime.date(2026, 10, 5), datetime.date(2026, 10, 7))
-    # 27 ч против нормы 45 * 3/7 = 19,29 ч
-    assert result.rows == [("Иванов Иван", 7.7)]
+    result = compute_overtime(days, datetime.date(2026, 10, 5), datetime.date(2026, 10, 11))
+    row = result.rows[0]
+    assert row.hours == 50.0
+    assert round(row.shifts, 2) == 1.11  # 50 / 45
+    assert row.hours_x1_5 == 5.0  # пять дней по 1 ч сверх 9
+
+
+def test_period_norm_matches_weeks():
+    result = compute_overtime(
+        [StaffDay("Иванов Иван", datetime.date(2026, 10, 5), "10:00", "19:00", 9)],
+        datetime.date(2026, 10, 1),
+        datetime.date(2026, 10, 31),
+    )
+    # 31 день = 4,43 недели; норма считается от неокруглённого числа недель
+    assert result.weeks == 4.43
+    assert result.norm_hours == 199.35
+
+
+def test_two_week_norm_is_90():
+    result = compute_overtime(
+        [StaffDay("Иванов Иван", datetime.date(2026, 10, 5), "10:00", "19:00", 9)],
+        datetime.date(2026, 10, 5),
+        datetime.date(2026, 10, 18),
+    )
+    assert result.norm_hours == 90.0
 
 
 def test_period_across_months(tmp_path):

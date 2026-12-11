@@ -720,6 +720,7 @@ def _build_report_impl(user_id: int, start: date, end: date) -> dict:
         note=note,
         stand_text=stand_text,
         overtime_rows=overtime.rows or None,
+        norm_hours=overtime.norm_hours,
     )
     db.save_report(user_id, start, end, str(output))
     return {"path": output, "slide1": slide1, "overtime": overtime, "warnings": warnings}

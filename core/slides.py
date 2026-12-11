@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import uuid
 from pathlib import Path
 
@@ -15,7 +16,8 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.ticker import MultipleLocator, StrMethodFormatter
+import matplotlib.patheffects as path_effects
+from matplotlib.ticker import FuncFormatter, MultipleLocator
 from PIL import Image
 from power_pptx import Presentation
 from power_pptx.dml.color import RGBColor
@@ -23,12 +25,13 @@ from power_pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from power_pptx.util import Inches, Pt
 
 from core.cluster_reader import ClusterReport
-from core.config import DEFAULT_STAND_TEXT
+from core.config import DEFAULT_STAND_TEXT, WEEK_NORM_HOURS
 from core.metrics import Slide1Data
 from core.paths import TMP
 from core.texts import (
     format_date,
     format_hours,
+    format_number,
     format_percent,
     format_thousands,
     format_zones_list,
@@ -38,7 +41,14 @@ from core.texts import (
 
 SLIDE_W = Inches(13.333)
 SLIDE_H = Inches(7.5)
+SLIDE_W_AX, SLIDE_H_AX = 13.333, 7.5  # ширина и высота слайда в дюймах
 TITLE = "Сдача Садового и Бульварного колец"
+
+# Слайд 1: пределы графика и плотность таблицы коэффициентов.
+CHART_HEIGHT = 4.6
+CHART_MIN_HEIGHT = 2.4
+TABLE_GAP = 0.12
+TABLE_ROW_HEIGHT = 0.19
 
 plt.rcParams["font.family"] = "DejaVu Sans"
 
@@ -50,19 +60,22 @@ def _new_temp(name: str) -> Path:
 
 
 def _add_title(slide, title: str, subtitle: str = "") -> None:
-    box = slide.shapes.add_textbox(Inches(0.3), Inches(0.12), SLIDE_W - Inches(0.6), Inches(0.6))
-    frame = box.text_frame
-    frame.word_wrap = True
-    paragraph = frame.paragraphs[0]
-    paragraph.text = title
-    paragraph.alignment = PP_ALIGN.CENTER
-    for run in paragraph.runs:
-        run.font.size = Pt(26)
-        run.font.bold = True
+    if title:
+        box = slide.shapes.add_textbox(Inches(0.3), Inches(0.12), SLIDE_W - Inches(0.6), Inches(0.6))
+        frame = box.text_frame
+        frame.word_wrap = True
+        paragraph = frame.paragraphs[0]
+        paragraph.text = title
+        paragraph.alignment = PP_ALIGN.CENTER
+        for run in paragraph.runs:
+            run.font.size = Pt(26)
+            run.font.bold = True
 
     if not subtitle:
         return
-    box = slide.shapes.add_textbox(Inches(0.3), Inches(0.68), SLIDE_W - Inches(0.6), Inches(0.4))
+    # без основного заголовка подзаголовок встаёт на его место и крупнее
+    top, size = (0.68, 18) if title else (0.12, 26)
+    box = slide.shapes.add_textbox(Inches(0.3), Inches(top), SLIDE_W - Inches(0.6), Inches(0.4))
     frame = box.text_frame
     frame.word_wrap = True
     paragraph = frame.paragraphs[0]
@@ -95,8 +108,22 @@ def _picture_size(path: Path, max_width: float, max_height: float) -> tuple[floa
 
 
 def _add_picture(slide, path: Path, left: float, top: float, max_width: float, max_height: float):
-    width, height = _picture_size(path, max_width, max_height)
-    return slide.shapes.add_picture(str(path), Inches(left), Inches(top), Inches(width), Inches(height))
+    """Вставляет картинку в рамку, сохраняя пропорции.
+
+    Раньше размер подгонялся по PNG, из-за чего график не доходил до таблицы
+    и оставалась пустая полоса. Теперь рамка считается от места на слайде:
+    картинка масштабируется под неё целиком (contain), без искажения.
+    """
+    with Image.open(path) as image:
+        pixel_width, pixel_height = image.size
+    scale = min(max_width / pixel_width, max_height / pixel_height)
+    width = pixel_width * scale
+    height = pixel_height * scale
+    # центрируем по горизонтали, прижимаем к верху рамки
+    offset_left = left + (max_width - width) / 2
+    return slide.shapes.add_picture(
+        str(path), Inches(offset_left), Inches(top), Inches(width), Inches(height)
+    )
 
 
 def _make_pie_chart(done_percent: float) -> Path:
@@ -127,71 +154,234 @@ def _make_pie_chart(done_percent: float) -> Path:
 
 
 def _select_overtime(rows: list[tuple[str, float]]) -> list[tuple[str, float]]:
-    """Все сотрудники за период, по убыванию отклонения — без лимитов и обрезки."""
-    return sorted(rows, key=lambda row: row[1], reverse=True)
+    """Все сотрудники за период, по убыванию отработанных часов — без лимитов."""
+    return sorted(rows, key=lambda item: item.hours, reverse=True)
 
 
-def _axis_step(span: float) -> float:
-    """Шаг подписей по вертикали: мелкий при небольших отклонениях, крупный при больших.
+# Оформление столбцов и осей графика переработок.
+# Столбец делится на три части: обычные будни, будни сверх 9 ч, выходные/праздники.
+COLOR_REGULAR = "#2E75B6"  # синий — будние часы в пределах 9 ч
+COLOR_X1_5 = "#F0A030"  # оранжевый — будни свыше 9 ч (коэффициент 1,5)
+COLOR_X2 = "#D9534F"  # красный — выходные и праздники (коэффициент 2,0)
+BAR_BLUE = COLOR_REGULAR
+BAR_BLUE_EDGE = "#1F4E79"
+BAR_RED = COLOR_X2
+BAR_RED_EDGE = "#8B1A1A"
+NORM_RED = "#C00000"
+BAR_WIDTH = 0.62
+HOURS_DECIMALS = 1
 
-    На обычной неделе значения в пределах ±60 ч — идём по 10. Если кто-то ушёл
-    на −192, шаг растёт, иначе на оси набирается больше 30 подписей и они сливаются.
-    """
-    for step in (10, 20, 25, 50, 100, 200):
-        if span / step <= 22:
-            return step
-    return 500
+
+def _norm_ticks(top_value: float, step: float = 0.5) -> list[float]:
+    """Деления положительной оси от 0 до ближайшего шага выше максимума."""
+    count = max(1, math.ceil(top_value / step - 1e-9))
+    return [index * step for index in range(count + 1)]
+
+
+def _shortfall_ticks(depth: float, step: float = 0.5) -> list[float]:
+    """Деления отрицательной оси вниз от нуля: 0, −0,5, −1 … до глубины недостачи."""
+    count = max(0, math.ceil(depth / step - 1e-9))
+    return [-index * step for index in range(count + 1)]
+
+
+def _tick_label(value: float) -> str:
+    return f"{value:g}".replace(".", ",")
 
 
 def _make_overtime_chart(
-    rows: list[tuple[str, float]], width: float = 11.0, height: float | None = None
+    rows: list,
+    norm_hours: float,
+    unit: str = "shifts",
+    width: float = 11.0,
+    height: float | None = None,
 ) -> Path:
-    """График отклонения от нормы в точных пропорциях места на слайде.
+    """Отработанные смены от нуля, столбец разбит на три части по типам часов.
 
-    width/height — размеры рамки в дюймах: картинка заполняет её целиком,
-    без пустых полей по краям.
+    * ось от нуля, шаг 0,5 (0 / 0,5 / 1 / 1,5 …);
+    * высота столбца — фактические смены (часы / норма периода),
+      норма всегда даёт ровно 1;
+    * столбец собран из трёх сегментов снизу вверх: синий — обычные будние
+      часы (до 9 ч), оранжевый — будни сверх 9 ч (коэффициент 1,5),
+      красный — выходные и праздники (коэффициент 2,0). Сумма сегментов
+      ровно равна фактическим часам;
+    * красная штриховая линия на 1 — норма периода;
+    * над столбцом — фактические часы; у нулевого (не работал) — справа от оси.
     """
-    names = [short_name(row[0]) for row in rows]
-    hours = [row[1] for row in rows]
-    colors = ["#2E75B6" if value >= 0 else "#D9534F" for value in hours]
+    names = [short_name(row.employee) for row in rows]
+    base = norm_hours if norm_hours else WEEK_NORM_HOURS
+    values = [row.hours / base if base else 0.0 for row in rows]
+    norm_line = 1.0
+
+    highest = max(values + [norm_line, 0.5])
+    step = 0.5
+    top_limit = math.ceil(highest / step) * step + step * 0.5
 
     size = (width, height) if height else (width, max(4.2, width * 0.44))
     figure, axes = plt.subplots(figsize=size, dpi=200)
-    bars = axes.bar(names, hours, color=colors, width=0.62)
-    span = max(hours + [0]) - min(hours + [0]) or 1.0
-    offset = span * 0.02
-    for bar, value in zip(bars, hours):
-        axes.text(
-            bar.get_x() + bar.get_width() / 2,
-            value + (offset if value >= 0 else -offset),
-            format_hours(value).replace(" ч", ""),
-            ha="center",
-            va="bottom" if value >= 0 else "top",
-            fontsize=11,
-            fontweight="bold",
-        )
 
-    axes.axhline(0, color="black", linewidth=1.2)
-    low, high = min(hours + [0]), max(hours + [0])
-    padding = (high - low) * 0.16 + 1
-    axes.set_ylim(low - padding, high + padding)
-    step = _axis_step(high - low)
+    # Квадратная диаграмма: три сегмента друг на друге в одном столбце.
+    factor = 1.0 / base if base else 0.0
+    for index, row in enumerate(rows):
+        bottom = 0.0
+        for hours, color in (
+            (row.hours_regular, COLOR_REGULAR),
+            (row.hours_x1_5, COLOR_X1_5),
+            (row.hours_x2, COLOR_X2),
+        ):
+            if hours <= 0:
+                continue
+            height = hours * factor
+            axes.bar(
+                index,
+                height,
+                width=0.62,
+                bottom=bottom,
+                facecolor=color,
+                # без контура: белая обводка на тонких сегментах читалась
+                # как отдельная белая полоса поверх цвета
+                edgecolor=color,
+                linewidth=0,
+                zorder=3,
+            )
+            bottom += height
+
+    axes.set_xlim(-0.75, len(names) - 0.25)
+    axes.set_ylim(0, top_limit)
+    axes.set_xticks(range(len(names)))
+    axes.set_xticklabels(names)
+    plt.setp(axes.get_xticklabels(), rotation=40, ha="right", fontsize=12)
+
+    # часы над столбцом; у нулевого — справа от оси
+    for index, (value, row) in enumerate(zip(values, rows)):
+        text = format_thousands(row.hours)
+        if value <= 0:
+            axes.annotate(
+                text,
+                xy=(index + 0.10, 0),
+                xytext=(14, 6),
+                textcoords="offset points",
+                ha="left",
+                va="bottom",
+                fontsize=11,
+                fontweight="bold",
+                annotation_clip=False,
+                zorder=7,
+            )
+        else:
+            axes.annotate(
+                text,
+                xy=(index, value),
+                xytext=(0, 5),
+                textcoords="offset points",
+                ha="center",
+                va="bottom",
+                fontsize=11,
+                fontweight="bold",
+                annotation_clip=False,
+                zorder=6,
+            )
+
+    # норма — красная штриховая линия на 1 (без текстовой подписи)
+    # норма — тонкая чёрная пунктирная линия на 1, штрихи с заметным зазором
+    axes.axhline(
+        norm_line,
+        color="black",
+        linewidth=0.8,
+        linestyle=(0, (6, 5)),
+        zorder=5,
+    )
+
     axes.yaxis.set_major_locator(MultipleLocator(step))
-    axes.yaxis.set_major_formatter(StrMethodFormatter("{x:,.0f}"))
+    axes.yaxis.set_major_formatter(FuncFormatter(lambda value, _pos: f"{value:g}"))
+    axes.set_ylabel("смены" if unit == "shifts" else "часы", fontsize=12)
     axes.tick_params(axis="y", labelsize=12)
     axes.spines["top"].set_visible(False)
     axes.spines["right"].set_visible(False)
     axes.yaxis.grid(True, linestyle="--", alpha=0.5)
     axes.set_axisbelow(True)
-    plt.setp(axes.get_xticklabels(), rotation=40, ha="right", fontsize=12)
 
     output = _new_temp("overtime")
-    # Не bbox_inches="tight": он меняет пропорции картинки и оставляет поля.
-    # Нижний отступ большой — подписи людей повёрнуты на 40° и длиннее подвала.
-    figure.subplots_adjust(left=0.06, right=0.995, top=0.97, bottom=0.24)
+    # Отступ под имена считается от их длины: подписи повёрнуты на 40°.
+    # Раньше здесь был максимум из двух слагаемых, и при высокой картинке
+    # отступ раздувался до 42% — график выглядел прижатым к верху, а снизу
+    # оставалась пустая полоса. Берём ровно необходимое: высота наклонённой
+    # подписи плюс небольшой зазор, но не больше 30% высоты картинки.
+    size_h = figure.get_size_inches()[1]
+    longest = max((len(name) for name in names), default=6)
+    # sin(40°) ≈ 0.64 от длины подписи; 0.105" на символ шрифтом 12 pt
+    needed_inches = longest * 0.105 * 0.64 + 0.30
+    bottom = min(0.30, max(0.16, needed_inches / max(size_h, 0.1)))
+    figure.subplots_adjust(left=0.075, right=0.93, top=0.98, bottom=bottom)
     figure.savefig(output, facecolor="white")
     plt.close(figure)
     return output
+
+
+def _table_row_height(row_count: int) -> float:
+    """Высота строки таблицы коэффициентов, дюймы.
+
+    PowerPoint и LibreOffice вытягивают строку под шрифт (8 pt ≈ 0,16"), поэтому
+    на 12 сотрудников берём самую компактную высоту, которая ещё умещается.
+    """
+    rows = row_count + 2  # шапка + сотрудники + «Итого»
+    available = SLIDE_H_AX - 0.10 - 0.74 - TABLE_GAP - CHART_MIN_HEIGHT
+    return max(0.15, min(TABLE_ROW_HEIGHT, available / rows))
+
+
+def _add_rate_table(slide, rows: list, top: float, row_height: float) -> None:
+    """Таблица часов под графиком: шапка + по строке на сотрудника.
+
+    В ячейках — фактические часы без коэффициента; коэффициент указан
+    в заголовке столбца. Строки «Итого» нет.
+    """
+    headers = ["Сотрудник", "Часы по 1,5 (будни свыше 9 ч)", "Часы по 2,0 (выходные, праздники)"]
+    height = (len(rows) + 1) * row_height
+    row_count = len(rows) + 1
+
+    table_shape = slide.shapes.add_table(
+        row_count, 3, Inches(0.3), Inches(top), Inches(SLIDE_W_AX - 0.6), Inches(height)
+    )
+    table = table_shape.table
+    for index, header in enumerate(headers):
+        cell = table.cell(0, index)
+        cell.text = header
+        cell.fill.solid()
+        cell.fill.fore_color.rgb = RGBColor(0xCC, 0xE5, 0xF0)
+        for paragraph in cell.text_frame.paragraphs:
+            for run in paragraph.runs:
+                run.font.size = Pt(8)
+                run.font.bold = True
+                run.font.color.rgb = RGBColor(0, 0, 0)
+    for row_index in range(row_count):
+        table.rows[row_index].height = Inches(row_height)
+
+    for row_index, item in enumerate(rows, start=1):
+        values = [
+            item.employee,
+            format_hours(item.hours_x1_5),
+            format_hours(item.hours_x2),
+        ]
+        for column, value in enumerate(values):
+            cell = table.cell(row_index, column)
+            cell.text = value
+            for paragraph in cell.text_frame.paragraphs:
+                paragraph.alignment = PP_ALIGN.LEFT if column == 0 else PP_ALIGN.CENTER
+                for run in paragraph.runs:
+                    run.font.size = Pt(8)
+                    run.font.color.rgb = RGBColor(0, 0, 0)
+
+    # Поля ячеек по умолчанию (0,05" сверху и снизу) делают строку выше заданной,
+    # и 12 строк перестают умещаться в слайд — уплотняем.
+    for row_index in range(row_count):
+        for column in range(3):
+            cell = table.cell(row_index, column)
+            cell.margin_top = Inches(0.01)
+            cell.margin_bottom = Inches(0.01)
+            cell.margin_left = Inches(0.06)
+            cell.margin_right = Inches(0.06)
+            for paragraph in cell.text_frame.paragraphs:
+                paragraph.space_before = Pt(0)
+                paragraph.space_after = Pt(0)
 
 
 def _build_slide1(
@@ -200,14 +390,19 @@ def _build_slide1(
     data: Slide1Data,
     comment: str,
     map_image: str | Path | None,
-    overtime_rows: list[tuple[str, float]] | None,
+    overtime_rows: list | None,
+    norm_hours: float = 0.0,
 ) -> list[Path]:
-    """Слайд 1 — только график переработок на всё поле.
+    """Слайд 1 — отклонение от нормы по сотрудникам и таблица коэффициентов.
 
-    Заказчик попросил убрать текстовые блоки и отдать слайд под график,
-    поэтому ни карта зон, ни итоги сдачи здесь не выводятся (сдача видна
-    в шапке слайда 2).
+    Сверху график по ``hours3.md``: синий столбец вверх у дошедших до нормы,
+    красный штриховой вниз — у недорабатывающих, норма всегда 1. Снизу —
+    таблица часов, которые пойдут с коэффициентами 1,5 и 2,0.
+
+    Высоты подбираются по числу сотрудников, чтобы график и таблица вместе
+    уместились в слайд: 12 человек — график 3,55", таблица по 0,165" на строку.
     """
+    # Как в эталоне: общий заголовок + подстрока «Переработка сотрудников · период»
     _add_title(slide, TITLE, f"Переработка сотрудников · {period_text}")
     temp_files: list[Path] = []
 
@@ -223,11 +418,31 @@ def _build_slide1(
         )
         return temp_files
 
-    chart = _make_overtime_chart(
-        _select_overtime(overtime_rows), width=13.0, height=6.1
-    )
+    selected = _select_overtime(overtime_rows)
+    chart_top = 0.74
+    row_height = _table_row_height(len(selected))
+    # без строки «Итого»: шапка + сотрудники
+    table_height = (len(selected) + 1) * row_height
+    # Таблица прижата к низу слайда, график заполняет всё место над ней
+    table_bottom = SLIDE_H_AX - 0.12
+    table_top = table_bottom - table_height
+    chart_height = max(CHART_MIN_HEIGHT, table_top - TABLE_GAP - chart_top)
+    chart_width = SLIDE_W_AX - 0.4
+
+    chart = _make_overtime_chart(selected, norm_hours, width=chart_width, height=chart_height)
     temp_files.append(chart)
-    _add_picture(slide, chart, 0.17, 1.12, 13.0, 6.1)
+
+    # картинка вставляется ровно в отведённое место и растягивается до таблицы,
+    # не подгоняясь под собственные пропорции PNG
+    _add_picture(
+        slide,
+        chart,
+        (SLIDE_W_AX - chart_width) / 2,
+        chart_top,
+        chart_width,
+        chart_height,
+    )
+    _add_rate_table(slide, selected, table_top, row_height)
     return temp_files
 
 
@@ -389,7 +604,8 @@ def build_presentation(
     stand_image: str | Path | None = None,
     note: str = "",
     stand_text: str = DEFAULT_STAND_TEXT,
-    overtime_rows: list[tuple[str, float]] | None = None,
+    overtime_rows: list | None = None,
+    norm_hours: float = 0.0,
 ) -> Path:
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -400,7 +616,9 @@ def build_presentation(
     temp_files: list[Path] = []
 
     slide = presentation.slides.add_slide(presentation.slide_layouts[6])
-    temp_files += _build_slide1(slide, period_text, slide1, note, map_image, overtime_rows)
+    temp_files += _build_slide1(
+        slide, period_text, slide1, note, map_image, overtime_rows, norm_hours
+    )
 
     slide = presentation.slides.add_slide(presentation.slide_layouts[6])
     temp_files += _build_slide2(slide, slide1, stand_text, stand_image)

@@ -45,11 +45,164 @@ class StaffDay:
 
 
 @dataclass
+class OvertimeRow:
+    """Итоги сотрудника за период.
+
+    ``hours`` — фактически отработанные часы (без коэффициентов). По ним
+    строится график: делим на норму периода (45 ч × число недель) и получаем
+    число смен. ``hours_x1_5`` и ``hours_x2`` — часы, которые пойдут с
+    коэффициентом 1,5 (будни свыше 9 ч) и 2,0 (выходные и праздники):
+    так бухгалтерия видит, откуда складывается начисление.
+    """
+
+    employee: str
+    hours: float = 0.0
+    hours_x1_5: float = 0.0
+    hours_x2: float = 0.0
+    # Часы в обычное буднее время (до 9 ч включительно) — без коэффициента.
+    # Вместе с hours_x1_5 и hours_x2 дают ровно hours: график делит столбец
+    # на три части, и сумма частей совпадает с фактическими часами.
+    hours_regular: float = 0.0
+    # Отклонение от нормы периода, ч (минус — недоработка, плюс — переработка).
+    deviation: float = 0.0
+
+    @property
+    def shifts(self) -> float:
+        """Смены относительно нормы периода (1 смена = 45 ч)."""
+        return self.hours / WEEK_NORM_HOURS if WEEK_NORM_HOURS else 0.0
+
+    @property
+    def deviation_shifts(self) -> float:
+        """Отклонение от нормы в сменах: +0,4 значит на 18 ч больше нормы."""
+        return self.deviation / WEEK_NORM_HOURS if WEEK_NORM_HOURS else 0.0
+
+
+@dataclass
 class OvertimeResult:
-    rows: list[tuple[str, float]] = field(default_factory=list)
+    rows: list[OvertimeRow] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     days_used: int = 0
     employees: int = 0
+    # Норма периода в часах: 45 ч × число недель в периоде.
+    norm_hours: float = 0.0
+    # Сколько недель в периоде (для подписи «1 смена = 45 ч»).
+    weeks: float = 0.0
+
+
+def period_weeks(start: date, end: date) -> float:
+    """Число недель в периоде: 7 дней = 1 неделя, части — пропорционально."""
+    if end < start:
+        return 0.0
+    return ((end - start).days + 1) / 7.0
+
+
+def period_norm_hours(start: date, end: date) -> float:
+    """Норма периода в часах: неделя — 45, месяц — 180, две недели — 90 и т.д."""
+    return round(WEEK_NORM_HOURS * period_weeks(start, end), 2)
+
+
+def _week_size_in_period(year: int, week: int, start: date, end: date) -> int:
+    """Сколько календарных дней ISO-недели попадает в период [start, end]."""
+    monday = date.fromisocalendar(year, week, 1)
+    return sum(1 for offset in range(7) if start <= monday + timedelta(days=offset) <= end)
+
+
+def compute_overtime(
+    days: list[StaffDay],
+    start: date,
+    end: date,
+) -> OvertimeResult:
+    """Фактические часы, смены и раскладка часов по коэффициентам за период.
+
+    График строится по ``hours`` — это «грязные» часы из табеля как есть,
+    без умножения на 1,5 и 2,0. Коэффициенты применяются только в таблице:
+    ``hours_x1_5`` — часы сверх 9 в будни, ``hours_x2`` — все часы в
+    выходные и праздники.
+    """
+    result = OvertimeResult()
+    result.weeks = round(period_weeks(start, end), 2)
+    result.norm_hours = round(WEEK_NORM_HOURS * result.weeks, 2)
+    if not days:
+        return result
+
+    years = uncovered_years(start, end)
+    if years:
+        result.warnings.append(
+            "Нет производственного календаря на "
+            + ", ".join(str(year) for year in years)
+            + " — праздники учтены только как суббота/воскресенье."
+        )
+
+    by_employee: dict[str, list[StaffDay]] = defaultdict(list)
+    for item in days:
+        if start <= item.day <= end:
+            by_employee[item.employee].append(item)
+
+    for employee, items in by_employee.items():
+        row = OvertimeRow(employee=employee)
+        for item in items:
+            hours = max(0.0, item.hours)
+            row.hours += hours
+            if is_rest_day(item.day):
+                # выходной или праздник — пойдёт по коэффициенту 2,0
+                row.hours_x2 += hours
+            elif hours > WEEKDAY_NORM_HOURS:
+                # будни: до 9 ч — обычные часы, сверх — по коэффициенту 1,5
+                row.hours_regular += WEEKDAY_NORM_HOURS
+                row.hours_x1_5 += hours - WEEKDAY_NORM_HOURS
+            else:
+                row.hours_regular += hours
+        row.hours = round(row.hours, 2)
+        row.hours_regular = round(row.hours_regular, 2)
+        row.hours_x1_5 = round(row.hours_x1_5, 2)
+        row.hours_x2 = round(row.hours_x2, 2)
+        row.deviation = round(row.hours - result.norm_hours, 2)
+        result.rows.append(row)
+
+    result.rows.sort(key=lambda item: item.hours, reverse=True)
+    result.days_used = sum(len(items) for items in by_employee.values())
+    result.employees = len(by_employee)
+    return result
+
+
+def _legacy_overtime_totals(
+    days: list[StaffDay],
+    start: date,
+    end: date,
+) -> list[tuple[str, float]]:
+    """Старый расчёт отклонения от нормы с коэффициентами (оставлен для сверки).
+
+    Не используется для построения графиков: читает часы с умножением на
+    1,5 и 2,0, из-за чего итог не совпадает с отработанными часами.
+    """
+    by_employee: dict[str, list[StaffDay]] = defaultdict(list)
+    for item in days:
+        if start <= item.day <= end:
+            by_employee[item.employee].append(item)
+
+    totals: list[tuple[str, float]] = []
+    for employee, items in by_employee.items():
+        weekly_accrued: dict[tuple[int, int], float] = defaultdict(float)
+        for item in items:
+            hours = max(0.0, item.hours)
+            if is_rest_day(item.day):
+                accrued = hours * REST_DAY_MULTIPLIER
+            elif hours > WEEKDAY_NORM_HOURS:
+                accrued = WEEKDAY_NORM_HOURS + (hours - WEEKDAY_NORM_HOURS) * OVERTIME_MULTIPLIER
+            else:
+                accrued = hours
+            iso = item.day.isocalendar()
+            weekly_accrued[(iso[0], iso[1])] += accrued
+
+        total = 0.0
+        for (year, week), accrued in weekly_accrued.items():
+            covered = _week_size_in_period(year, week, start, end)
+            norm = WEEK_NORM_HOURS * covered / 7.0
+            total += accrued - norm
+        totals.append((employee, round(total, 1)))
+
+    totals.sort(key=lambda pair: pair[1], reverse=True)
+    return totals
 
 
 def _norm(value) -> str:
@@ -159,57 +312,3 @@ def parse_timesheet(path: str | Path) -> list[StaffDay]:
         )
     return sorted(days.values(), key=lambda item: (item.employee, item.day))
 
-
-def _week_size_in_period(year: int, week: int, start: date, end: date) -> int:
-    """Сколько календарных дней ISO-недели попадает в период [start, end]."""
-    monday = date.fromisocalendar(year, week, 1)
-    return sum(1 for offset in range(7) if start <= monday + timedelta(days=offset) <= end)
-
-
-def compute_overtime(
-    days: list[StaffDay],
-    start: date,
-    end: date,
-) -> OvertimeResult:
-    """Отклонение от недельной нормы за период по накопленным дням."""
-    result = OvertimeResult()
-    if not days:
-        return result
-
-    years = uncovered_years(start, end)
-    if years:
-        result.warnings.append(
-            "Нет производственного календаря на "
-            + ", ".join(str(year) for year in years)
-            + " — праздники учтены только как суббота/воскресенье."
-        )
-
-    by_employee: dict[str, list[StaffDay]] = defaultdict(list)
-    for item in days:
-        if start <= item.day <= end:
-            by_employee[item.employee].append(item)
-
-    for employee, items in by_employee.items():
-        weekly_accrued: dict[tuple[int, int], float] = defaultdict(float)
-        for item in items:
-            hours = max(0.0, item.hours)
-            if is_rest_day(item.day):
-                accrued = hours * REST_DAY_MULTIPLIER
-            elif hours > WEEKDAY_NORM_HOURS:
-                accrued = WEEKDAY_NORM_HOURS + (hours - WEEKDAY_NORM_HOURS) * OVERTIME_MULTIPLIER
-            else:
-                accrued = hours
-            iso = item.day.isocalendar()
-            weekly_accrued[(iso[0], iso[1])] += accrued
-
-        total = 0.0
-        for (year, week), accrued in weekly_accrued.items():
-            covered = _week_size_in_period(year, week, start, end)
-            norm = WEEK_NORM_HOURS * covered / 7.0
-            total += accrued - norm
-        result.rows.append((employee, round(total, 1)))
-
-    result.rows.sort(key=lambda pair: pair[1], reverse=True)
-    result.days_used = sum(len(items) for items in by_employee.values())
-    result.employees = len(by_employee)
-    return result
